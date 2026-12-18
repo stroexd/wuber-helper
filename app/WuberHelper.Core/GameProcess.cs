@@ -10,7 +10,9 @@ public static class GameProcess
         "Wow", "Wow-64", "WowB", "WowT", "WowClassic", "WowClassicB", "WowClassicT"
     };
 
-    public static bool IsGameName(string processName) => Names.Contains(processName);
+    // Under Wine on Linux the process keeps its ".exe".
+    public static bool IsGameName(string processName) =>
+        Names.Contains(processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? processName[..^4] : processName);
 
     /// <summary>True when a World of Warcraft process exists. Only process names are looked at.</summary>
     public static bool IsRunning()

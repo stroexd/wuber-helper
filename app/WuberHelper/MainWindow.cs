@@ -1,4 +1,3 @@
-using System.Text.Json;
 using WuberHelper.Core;
 
 namespace WuberHelper;
@@ -304,7 +303,7 @@ public sealed class MainWindow : ThemedForm
         foreach (CharacterChoice c in shownChars)
         {
             bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
-            string s = GetCharacterStatus(c, listMe);
+            string s = HelperText.CharacterStatus(_engine.Settings, c, listMe);
             int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
             if (w > statusWidth) statusWidth = w;
         }
@@ -319,7 +318,7 @@ public sealed class MainWindow : ThemedForm
             bool realmPicked = ListRules.IsValidRealmType(c.Realm)
                 && (c.RealmPicked || CharacterMerge.FileNamesRealm(listMeMap, c) || !CharacterMerge.FileHasName(listMeMap, c.Name));
             bool picked = realmPicked && ListRules.IsValidFaction(c.Faction);
-            string status = GetCharacterStatus(c, listMe, picked);
+            string status = HelperText.CharacterStatus(_engine.Settings, c, listMe, picked);
             // A character seen for the first time is saved when the player picks something for it.
             void KeepIfNew()
             {
@@ -442,72 +441,16 @@ public sealed class MainWindow : ThemedForm
         _charsTable.RowCount = row;
         rebuilding.Dispose();
 
-        int totalNames = 0;
-        List<string> listLines;
-        if (_engine.HeldLists.Count == 0 && _engine.LastFetchedAt is null)
-        {
-            listLines = ["List not fetched yet."];
-        }
-        else
-        {
-            var summaryPairs = _engine.HeldLists.Keys
-                .Concat(_engine.Settings.Characters
-                    .Where(c => ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction))
-                    .Select(c => (c.Realm, c.Faction)))
-                .Distinct()
-                .OrderBy(p => p.Item1, StringComparer.Ordinal)
-                .ThenBy(p => p.Item2, StringComparer.Ordinal)
-                .ToList();
-            listLines = summaryPairs.Select(pair =>
-            {
-                if (_engine.HeldLists.TryGetValue(pair, out RealmList? l))
-                {
-                    totalNames += l.Names.Count;
-                    int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
-                    return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
-                }
-                return $"{pair.Item1} {(pair.Item2 == "A" ? "Alliance" : "Horde")}: 0 drivers, 0 riders, 0 clickers";
-            }).ToList();
-        }
-        string fetched = _engine.LastFetchedAt is DateTimeOffset ft ? $"Fetched {ft.LocalDateTime:HH:mm}. " : string.Empty;
-        listLines.Add($"{fetched}The game loads it at your next login or /reload.");
-        _listSummaryLabel.Text = string.Join(Environment.NewLine, listLines);
+        (string summaryText, int totalNames) = HelperText.ListSummary(_engine.HeldLists, _engine.LastFetchedAt, _engine.Settings.Characters);
+        _listSummaryLabel.Text = summaryText;
         _portal.SetState(totalNames, paused);
 
-        string lastSent = FormatLastSent(_engine.ReadSendLog().LastOrDefault());
+        string lastSent = HelperText.LastSent(_engine.ReadSendLog().LastOrDefault());
         _sentLabel.Text = _engine.Settings.PendingForget
             ? (lastSent == "Nothing sent yet."
                 ? "Take all my names off is waiting to send."
                 : $"Take all my names off is waiting to send. {lastSent}")
             : lastSent;
-    }
-
-    private string GetCharacterStatus(CharacterChoice c, bool listMe, bool picked = true)
-    {
-        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
-        if (waitingToSend) return "Waiting to send";
-        if (!listMe) return "\"List me\" is off in Wuber";
-        if (!picked || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) return "Pick realm type and side";
-        if (c.WasListed) return "On the list";
-        if (c.TakenOffOnSite && !c.Ticked) return "Taken off on wuber.io. Tick to list again.";
-        return "Not on the list";
-    }
-
-    private static string FormatLastSent(string? line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return "Nothing sent yet.";
-        string[] parts = line.Split('\t', 3);
-        if (parts.Length < 3 || !DateTimeOffset.TryParse(parts[0], out DateTimeOffset dt)) return "Nothing sent yet.";
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(parts[2]);
-            if (doc.RootElement.TryGetProperty("text", out _)) return $"Last sent at {dt.LocalDateTime:HH:mm}: your feedback";
-            int chars = doc.RootElement.TryGetProperty("chars", out var ce) && ce.ValueKind == JsonValueKind.Array ? ce.GetArrayLength() : 0;
-            int seen = doc.RootElement.TryGetProperty("seen", out var se) && se.ValueKind == JsonValueKind.Array ? se.GetArrayLength() : 0;
-            string seenLabel = seen == 1 ? "driver you heard who is on the list" : "drivers you heard who are on the list";
-            return $"Last sent at {dt.LocalDateTime:HH:mm}: {chars} of your names, {seen} {seenLabel}";
-        }
-        catch (JsonException) { return $"Last sent at {dt.LocalDateTime:HH:mm}"; }
     }
 
     private void ShowSendLog()
